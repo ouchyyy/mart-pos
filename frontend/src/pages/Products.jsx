@@ -1,10 +1,19 @@
 // ============================================================
 // Products.jsx — the product list, and the form to add or edit one
+//
+// The catalogue is shared by every branch. The one thing that
+// changes when you switch branch is the STOCK column — 42 at one
+// shop, 0 at another — because stock lives at a branch, not at
+// the franchise.
+//
+// So this page reads from products_for_branch(branchId), the
+// same function the till uses, and refetches when the owner
+// picks a different branch from the menu dropdown.
 // ============================================================
 
 import { useState, useEffect } from 'react';
 import {
-  getProducts,
+  getProductsForBranch,
   getCategories,
   addProduct,
   updateProduct,
@@ -16,7 +25,6 @@ import { money, shortDate, daysUntil } from '../money';
 import CategoriesPopup from '../components/CategoriesPopup';
 import BatchesPopup from '../components/BatchesPopup';
 
-// What a brand new product starts as.
 const emptyProduct = {
   name: '',
   image_url: '',
@@ -29,7 +37,7 @@ const emptyProduct = {
   expiry_date: '',
 };
 
-export default function Products() {
+export default function Products({ branchId }) {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [search, setSearch] = useState('');
@@ -38,25 +46,35 @@ export default function Products() {
   const [showCategories, setShowCategories] = useState(false);
   const [showBatchesOf, setShowBatchesOf] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     loadEverything();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branchId]);
 
   async function loadEverything() {
+    setLoading(true);
     try {
-      setProducts(await getProducts());
       setCategories(await getCategories());
+
+      if (branchId) {
+        // Per-branch: this branch's stock, this branch's expiry,
+        // this branch's clearance prices.
+        setProducts(await getProductsForBranch(branchId));
+      } else {
+        setProducts([]);
+      }
     } catch (err) {
       setError(err.message);
     }
+    setLoading(false);
   }
 
   async function handleHide(product) {
-    const sure = window.confirm('Hide ' + product.name + ' from the shop?');
-    if (!sure) {
-      return;
-    }
+    // Changed the confirmation text from "Hide" to "Remove"
+    const sure = window.confirm('Remove ' + product.name + ' from the shop?');
+    if (!sure) return;
 
     try {
       await hideProduct(product.id);
@@ -66,16 +84,11 @@ export default function Products() {
     }
   }
 
-  // A product has to pass both filters to be shown. Written as
-  // two separate checks rather than one long condition, so adding
-  // a third filter later means adding a third check.
   const shown = products.filter((product) => {
     const matchesName =
       search === '' ||
       product.name.toLowerCase().includes(search.toLowerCase());
 
-    // '' means "all categories". 'none' is its own choice, for
-    // finding the products somebody forgot to file.
     let matchesCategory = true;
 
     if (categoryId === 'none') {
@@ -87,8 +100,6 @@ export default function Products() {
     return matchesName && matchesCategory;
   });
 
-  // How many products sit in each category, so the dropdown can
-  // say "Drinks (4)" instead of making you pick blind.
   function countIn(id) {
     if (id === 'none') {
       return products.filter((product) => !product.category_id).length;
@@ -98,11 +109,28 @@ export default function Products() {
     ).length;
   }
 
+  // The active product count is the number of distinct products.
+  // Duplicates cannot happen here — one row per product — but the
+  // count of *this branch's* stock is worth showing separately.
+  const totalStock = products.reduce(
+    (sum, p) => sum + (p.stock_quantity || 0),
+    0
+  );
+
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <h1>Products</h1>
-        <div style={{ display: 'flex', gap: 8, height: 38 }}>
+        <div>
+          <h1 style={{ marginBottom: 4 }}>Products</h1>
+          <p className="grey small-text" style={{ margin: 0 }}>
+            {products.length} product{products.length === 1 ? '' : 's'} in the
+            catalogue
+            {branchId && (
+              <> · {totalStock} unit{totalStock === 1 ? '' : 's'} at this branch</>
+            )}
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: 8, height: 40 }}>
           <button onClick={() => setShowCategories(true)}>Categories</button>
           <button className="primary" onClick={() => setEditing(emptyProduct)}>
             Add product
@@ -112,14 +140,17 @@ export default function Products() {
 
       {error && <div className="error">{error}</div>}
 
-      <div className="filter-row">
+      <div className="filter-row" style={{ marginTop: 20 }}>
         <input
           placeholder="Search by name"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
 
-        <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+        <select
+          value={categoryId}
+          onChange={(e) => setCategoryId(e.target.value)}
+        >
           <option value="">All categories ({products.length})</option>
           {categories.map((category) => (
             <option key={category.id} value={category.id}>
@@ -129,8 +160,6 @@ export default function Products() {
           <option value="none">No category ({countIn('none')})</option>
         </select>
 
-        {/* Only offered once a filter is on, so it is not a dead
-            button most of the time. */}
         {(search !== '' || categoryId !== '') && (
           <button
             onClick={() => {
@@ -166,13 +195,19 @@ export default function Products() {
                 <td>
                   <div className="name-with-photo">
                     {product.image_url ? (
-                      <img src={product.image_url} alt="" className="thumbnail" />
+                      <img
+                        src={product.image_url}
+                        alt=""
+                        className="thumbnail"
+                      />
                     ) : (
                       <div className="thumbnail empty-thumbnail">?</div>
                     )}
                     <div>
                       {product.name}
-                      <div className="grey small-text number">{product.barcode}</div>
+                      <div className="grey small-text number">
+                        {product.barcode}
+                      </div>
                     </div>
                   </div>
                 </td>
@@ -180,6 +215,9 @@ export default function Products() {
                 <td className="right number">{money(product.cost_price)}</td>
                 <td className="right number">{money(product.selling_price)}</td>
                 <td className="right number">
+                  {/* The number here is THIS BRANCH's stock, not the
+                      franchise total. That is what makes switching
+                      branches visibly change the page. */}
                   {product.stock_quantity <= product.low_stock_at ? (
                     <span className="tag warning">{product.stock_quantity}</span>
                   ) : (
@@ -187,13 +225,16 @@ export default function Products() {
                   )}
                 </td>
                 <td className="small-text">
-                  {/* This is the SOONEST expiry across the batches.
-                      Click Batches to see each one separately. */}
                   {product.expiry_date ? (
                     <>
-                      <span className="grey">{shortDate(product.expiry_date)}</span>
+                      <span className="grey">
+                        {shortDate(product.expiry_date)}
+                      </span>
                       {daysUntil(product.expiry_date) < 30 && (
-                        <span className="tag warning" style={{ marginLeft: 6 }}>
+                        <span
+                          className="tag warning"
+                          style={{ marginLeft: 6 }}
+                        >
                           {daysUntil(product.expiry_date) < 0
                             ? 'expired'
                             : daysUntil(product.expiry_date) + 'd'}
@@ -205,14 +246,21 @@ export default function Products() {
                   )}
                 </td>
                 <td className="right" style={{ whiteSpace: 'nowrap' }}>
-                  <button className="small" onClick={() => setShowBatchesOf(product)}>
+                  <button
+                    className="small"
+                    onClick={() => setShowBatchesOf(product)}
+                  >
                     Batches
                   </button>{' '}
                   <button className="small" onClick={() => setEditing(product)}>
                     Edit
                   </button>{' '}
-                  <button className="small danger" onClick={() => handleHide(product)}>
-                    Hide
+                  <button
+                    className="small danger"
+                    onClick={() => handleHide(product)}
+                  >
+                    {/* Changed button text from Hide to Remove */}
+                    Remove
                   </button>
                 </td>
               </tr>
@@ -220,8 +268,12 @@ export default function Products() {
           </tbody>
         </table>
 
-        {shown.length === 0 && (
-          <div className="empty">No products yet. Press "Add product" to make one.</div>
+        {!loading && shown.length === 0 && (
+          <div className="empty">
+            {products.length === 0
+              ? 'No products yet. Press "Add product" to make one.'
+              : 'No products match the filter.'}
+          </div>
         )}
       </div>
 
@@ -236,6 +288,7 @@ export default function Products() {
       {showBatchesOf && (
         <BatchesPopup
           product={showBatchesOf}
+          branchId={branchId}
           onClose={() => setShowBatchesOf(null)}
         />
       )}
@@ -244,6 +297,7 @@ export default function Products() {
         <ProductForm
           product={editing}
           categories={categories}
+          branchId={branchId}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -255,10 +309,7 @@ export default function Products() {
   );
 }
 
-// ------------------------------------------------------------
-// The pop-up form for adding or editing a product.
-// ------------------------------------------------------------
-function ProductForm({ product, categories, onClose, onSaved }) {
+function ProductForm({ product, categories, branchId, onClose, onSaved }) {
   const isNew = !product.id;
 
   const [form, setForm] = useState({
@@ -278,19 +329,13 @@ function ProductForm({ product, categories, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
 
-  // One function to update any field, so we do not need
-  // a separate onChange for every input.
   function update(field, value) {
     setForm({ ...form, [field]: value });
   }
 
-  // Runs when the person picks a picture file.
   async function handlePicture(event) {
     const file = event.target.files[0];
-
-    if (!file) {
-      return;
-    }
+    if (!file) return;
 
     if (file.size > 2 * 1024 * 1024) {
       setError('That picture is bigger than 2MB. Please pick a smaller one.');
@@ -314,7 +359,6 @@ function ProductForm({ product, categories, onClose, onSaved }) {
     setError('');
     setBusy(true);
 
-    // Turn the text from the inputs into the right types.
     const details = {
       name: form.name.trim(),
       barcode: form.barcode.trim() || null,
@@ -331,22 +375,21 @@ function ProductForm({ product, categories, onClose, onSaved }) {
       if (isNew) {
         const created = await addProduct(details);
 
-        // Stock lives in batches, so we cannot just write a number
-        // onto the product — nothing would be there to sell. The
-        // opening stock becomes a real batch instead, with the
-        // same expiry date as the product.
+        // Opening stock becomes a real batch, at whichever branch
+        // the owner has selected in the menu. That is what makes
+        // "Add product with 24 in stock" land somewhere specific.
         const startingStock = Number(form.starting_stock) || 0;
 
-        if (startingStock > 0) {
-          await addBatch(created.id, startingStock, {
+        if (startingStock > 0 && branchId) {
+          await addBatch(created.id, branchId, startingStock, {
             cost: details.cost_price,
             expiry: details.expiry_date,
             reason: 'restock',
           });
         }
       } else {
-        // Editing never changes the stock. That is what the
-        // Stock page is for, so every change is recorded.
+        // Editing never changes stock. Stock has its own page,
+        // and every change there leaves a movement record.
         await updateProduct(product.id, details);
       }
       onSaved();
@@ -370,13 +413,18 @@ function ProductForm({ product, categories, onClose, onSaved }) {
           {form.image_url && (
             <div className="picture-preview">
               <img src={form.image_url} alt="" />
-              <button className="small" onClick={() => update('image_url', '')}>
+              <button
+                className="small"
+                onClick={() => update('image_url', '')}
+              >
                 Remove
               </button>
             </div>
           )}
           <input type="file" accept="image/*" onChange={handlePicture} />
-          {uploading && <span className="grey small-text">Uploading...</span>}
+          {uploading && (
+            <span className="grey small-text">Uploading...</span>
+          )}
         </label>
 
         <label>
@@ -436,7 +484,10 @@ function ProductForm({ product, categories, onClose, onSaved }) {
         {form.cost_price !== '' && form.selling_price !== '' && (
           <p
             className="small-text"
-            style={{ marginTop: -8, color: profit < 0 ? 'var(--red)' : 'var(--green)' }}
+            style={{
+              marginTop: -8,
+              color: profit < 0 ? 'var(--red)' : 'var(--green)',
+            }}
           >
             {profit < 0
               ? 'You would lose ' + money(-profit) + ' on each one'
@@ -480,7 +531,7 @@ function ProductForm({ product, categories, onClose, onSaved }) {
 
         {isNew && (
           <label>
-            <span>Stock you have now</span>
+            <span>Stock you have now (at this branch)</span>
             <input
               type="number"
               value={form.starting_stock}
