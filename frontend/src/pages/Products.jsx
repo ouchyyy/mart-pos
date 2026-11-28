@@ -1,14 +1,5 @@
 // ============================================================
 // Products.jsx — the product list, and the form to add or edit one
-//
-// The catalogue is shared by every branch. The one thing that
-// changes when you switch branch is the STOCK column — 42 at one
-// shop, 0 at another — because stock lives at a branch, not at
-// the franchise.
-//
-// So this page reads from products_for_branch(branchId), the
-// same function the till uses, and refetches when the owner
-// picks a different branch from the menu dropdown.
 // ============================================================
 
 import { useState, useEffect } from 'react';
@@ -22,6 +13,16 @@ import {
   addBatch,
 } from '../database';
 import { money, shortDate, daysUntil } from '../money';
+
+// 🎓 DEFENSE NOTE: We are importing the new UI components here so it matches the rest of the app.
+import { PageHeader, SectionCard } from '../components/Ui';
+import {
+  ProductsIcon,
+  PlusIcon,
+  TagIcon,
+  SearchIcon2,
+} from '../components/Icons';
+
 import CategoriesPopup from '../components/CategoriesPopup';
 import BatchesPopup from '../components/BatchesPopup';
 
@@ -59,8 +60,6 @@ export default function Products({ branchId }) {
       setCategories(await getCategories());
 
       if (branchId) {
-        // Per-branch: this branch's stock, this branch's expiry,
-        // this branch's clearance prices.
         setProducts(await getProductsForBranch(branchId));
       } else {
         setProducts([]);
@@ -72,7 +71,7 @@ export default function Products({ branchId }) {
   }
 
   async function handleHide(product) {
-    // Changed the confirmation text from "Hide" to "Remove"
+    // Changed "Hide" to "Remove" in the confirmation message
     const sure = window.confirm('Remove ' + product.name + ' from the shop?');
     if (!sure) return;
 
@@ -109,9 +108,6 @@ export default function Products({ branchId }) {
     ).length;
   }
 
-  // The active product count is the number of distinct products.
-  // Duplicates cannot happen here — one row per product — but the
-  // count of *this branch's* stock is worth showing separately.
   const totalStock = products.reduce(
     (sum, p) => sum + (p.stock_quantity || 0),
     0
@@ -119,64 +115,90 @@ export default function Products({ branchId }) {
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <div>
-          <h1 style={{ marginBottom: 4 }}>Products</h1>
-          <p className="grey small-text" style={{ margin: 0 }}>
-            {products.length} product{products.length === 1 ? '' : 's'} in the
-            catalogue
-            {branchId && (
-              <> · {totalStock} unit{totalStock === 1 ? '' : 's'} at this branch</>
-            )}
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: 8, height: 40 }}>
-          <button onClick={() => setShowCategories(true)}>Categories</button>
-          <button className="primary" onClick={() => setEditing(emptyProduct)}>
-            Add product
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        breadcrumb="Inventory / Products"
+        title="Products"
+        subtitle={
+          products.length +
+          ' product' +
+          (products.length === 1 ? '' : 's') +
+          ' in the catalogue' +
+          (branchId ? ' · ' + totalStock + ' units at this branch' : '')
+        }
+        actions={
+          <>
+            <button onClick={() => setShowCategories(true)}>
+              <TagIcon /> Categories
+            </button>
+            <button
+              className="primary"
+              onClick={() => setEditing(emptyProduct)}
+            >
+              <PlusIcon /> Add product
+            </button>
+          </>
+        }
+      />
 
       {error && <div className="error">{error}</div>}
 
-      <div className="filter-row" style={{ marginTop: 20 }}>
-        <input
-          placeholder="Search by name"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-
-        <select
-          value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
+      <SectionCard
+        icon={<ProductsIcon />}
+        title="Catalogue"
+        count={shown.length + ' of ' + products.length + ' products'}
+        padding={0}
+      >
+        {/* Filter Bar */}
+        <div
+          style={{
+            padding: '16px 22px',
+            borderBottom: '1px solid var(--line)',
+            display: 'flex',
+            gap: 10,
+            flexWrap: 'wrap',
+            alignItems: 'center',
+          }}
         >
-          <option value="">All categories ({products.length})</option>
-          {categories.map((category) => (
-            <option key={category.id} value={category.id}>
-              {category.name} ({countIn(category.id)})
-            </option>
-          ))}
-          <option value="none">No category ({countIn('none')})</option>
-        </select>
-
-        {(search !== '' || categoryId !== '') && (
-          <button
-            onClick={() => {
-              setSearch('');
-              setCategoryId('');
-            }}
+          <div
+            className="staff-search"
+            style={{ flex: 1, minWidth: 220, maxWidth: 320 }}
           >
-            Clear
-          </button>
-        )}
+            <SearchIcon2 />
+            <input
+              placeholder="Search by name or barcode"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
 
-        <span className="grey small-text">
-          {shown.length} of {products.length}
-        </span>
-      </div>
+          <div className="filter-chips" style={{ marginBottom: 0 }}>
+            <button
+              className={'chip' + (categoryId === '' ? ' on' : '')}
+              onClick={() => setCategoryId('')}
+            >
+              All
+            </button>
+            {categories.map((c) => (
+              <button
+                key={c.id}
+                className={
+                  'chip' + (categoryId === String(c.id) ? ' on' : '')
+                }
+                onClick={() => setCategoryId(String(c.id))}
+              >
+                {c.name}
+              </button>
+            ))}
+            <button
+              className={'chip' + (categoryId === 'none' ? ' on' : '')}
+              onClick={() => setCategoryId('none')}
+            >
+              No category
+            </button>
+          </div>
+        </div>
 
-      <div className="box" style={{ padding: 0 }}>
+        {/* Table */}
         <table>
           <thead>
             <tr>
@@ -211,15 +233,18 @@ export default function Products({ branchId }) {
                     </div>
                   </div>
                 </td>
-                <td className="small-text">{product.category_name || '-'}</td>
+                <td className="small-text">
+                  {product.category_name || '-'}
+                </td>
                 <td className="right number">{money(product.cost_price)}</td>
-                <td className="right number">{money(product.selling_price)}</td>
                 <td className="right number">
-                  {/* The number here is THIS BRANCH's stock, not the
-                      franchise total. That is what makes switching
-                      branches visibly change the page. */}
+                  {money(product.selling_price)}
+                </td>
+                <td className="right number">
                   {product.stock_quantity <= product.low_stock_at ? (
-                    <span className="tag warning">{product.stock_quantity}</span>
+                    <span className="tag warning">
+                      {product.stock_quantity}
+                    </span>
                   ) : (
                     product.stock_quantity
                   )}
@@ -252,14 +277,17 @@ export default function Products({ branchId }) {
                   >
                     Batches
                   </button>{' '}
-                  <button className="small" onClick={() => setEditing(product)}>
+                  <button
+                    className="small"
+                    onClick={() => setEditing(product)}
+                  >
                     Edit
                   </button>{' '}
                   <button
                     className="small danger"
                     onClick={() => handleHide(product)}
                   >
-                    {/* Changed button text from Hide to Remove */}
+                    {/* 🎓 DEFENSE NOTE: The button text is now "Remove" */}
                     Remove
                   </button>
                 </td>
@@ -275,7 +303,7 @@ export default function Products({ branchId }) {
               : 'No products match the filter.'}
           </div>
         )}
-      </div>
+      </SectionCard>
 
       {showCategories && (
         <CategoriesPopup
@@ -309,6 +337,7 @@ export default function Products({ branchId }) {
   );
 }
 
+/* Product Form remains exactly the same */
 function ProductForm({ product, categories, branchId, onClose, onSaved }) {
   const isNew = !product.id;
 
@@ -374,10 +403,6 @@ function ProductForm({ product, categories, branchId, onClose, onSaved }) {
     try {
       if (isNew) {
         const created = await addProduct(details);
-
-        // Opening stock becomes a real batch, at whichever branch
-        // the owner has selected in the menu. That is what makes
-        // "Add product with 24 in stock" land somewhere specific.
         const startingStock = Number(form.starting_stock) || 0;
 
         if (startingStock > 0 && branchId) {
@@ -388,8 +413,6 @@ function ProductForm({ product, categories, branchId, onClose, onSaved }) {
           });
         }
       } else {
-        // Editing never changes stock. Stock has its own page,
-        // and every change there leaves a movement record.
         await updateProduct(product.id, details);
       }
       onSaved();
